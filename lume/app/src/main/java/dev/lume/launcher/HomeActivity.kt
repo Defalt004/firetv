@@ -212,7 +212,12 @@ class HomeActivity : Activity() {
 
     private fun setupShortcuts() {
         findViewById<View>(R.id.shortcutSettings).setOnClickListener {
-            startSystemScreen(Intent(Settings.ACTION_SETTINGS))
+            // Direto na tela de Configurações do Fire OS: ACTION_SETTINGS passa pela home da Amazon.
+            val direct = Intent().setClassName(
+                "com.amazon.tv.launcher", "com.amazon.tv.launcher.ui.MainSettingsActivity",
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (packageManager.resolveActivity(direct, 0) != null) startSystemScreen(direct)
+            else startSystemScreen(Intent(Settings.ACTION_SETTINGS))
         }
         findViewById<View>(R.id.shortcutWifi).setOnClickListener {
             startSystemScreen(Intent(Settings.ACTION_WIFI_SETTINGS))

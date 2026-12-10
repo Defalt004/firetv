@@ -5,4 +5,4 @@
     android:canRetrieveWindowContent="false"
     android:description="@string/home_guard_description"
     android:notificationTimeout="0"
-    android:packageNames="com.amazon.tv.launcher" />
+    android:packageNames="com.amazon.tv.launcher,com.amazon.tv.quicksettings.ui" />
