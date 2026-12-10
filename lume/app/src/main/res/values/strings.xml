@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="row_favorites">Seus apps</string>
+    <string name="row_all">Todos os apps</string>
+    <string name="shortcut_settings">Configurações</string>
+    <string name="shortcut_wifi">Wi-Fi</string>
+    <string name="shortcut_downloader">Downloader</string>
+    <string name="menu_favorite">Favoritar</string>
+    <string name="menu_unfavorite">Remover dos favoritos</string>
+    <string name="menu_move">Mover</string>
+    <string name="menu_info">Informações do app</string>
+    <string name="move_hint">◀ ▶ para mover · OK para confirmar</string>
+    <string name="favorites_empty">Segure OK em um app para favoritar</string>
+</resources>

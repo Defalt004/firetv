@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lume_bg">#FF0A0A0D</color>
+    <color name="lume_ivory">#FFF2EDE4</color>
+    <color name="lume_ivory_dim">#B3F2EDE4</color>
+    <color name="lume_amber">#FFFFB547</color>
+    <color name="lume_glass">#1FFFFFFF</color>
+    <color name="lume_glass_edge">#40FFFFFF</color>
+</resources>
