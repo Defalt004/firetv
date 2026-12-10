@@ -1,0 +1,9 @@
+platform-tools/
+_dl/
+android-sdk/
+tools/
+.superpowers/
+**/build/
+.gradle/
+local.properties
+*.apk
