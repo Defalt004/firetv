@@ -42,16 +42,21 @@ class HomeActivity : Activity() {
     private lateinit var menuScrim: View
     private lateinit var menuPanel: View
     private lateinit var moveHint: View
+    private lateinit var content: android.view.ViewGroup
 
     private var installed: List<AppEntry> = emptyList()
     private var menuTarget: AppEntry? = null
     private var movingPkg: String? = null
-    private var introPlayed = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val reloadSoon = Runnable { reload() }
+    private var skipNextStartReload = false
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             intent.data?.schemeSpecificPart?.let(loader::forget)
-            reload()
+            // Instalações disparam rajadas de PACKAGE_CHANGED: recarrega uma vez só.
+            handler.removeCallbacks(reloadSoon)
+            handler.postDelayed(reloadSoon, 300L)
         }
     }
 
@@ -81,6 +86,7 @@ class HomeActivity : Activity() {
         menuScrim = findViewById(R.id.menuScrim)
         menuPanel = findViewById(R.id.menuPanel)
         moveHint = findViewById(R.id.moveHint)
+        content = findViewById(R.id.content)
 
         favAdapter = AppRowAdapter(true, loader, amber, ::open, ::showMenu, ::onAppFocused)
         allAdapter = AppRowAdapter(false, loader, amber, ::open, ::showMenu, ::onAppFocused)
@@ -89,8 +95,15 @@ class HomeActivity : Activity() {
         setupShortcuts()
         setupMenu()
         reload()
+        skipNextStartReload = true
 
-        if (savedInstanceState == null) playIntro() else introPlayed = true
+        if (savedInstanceState == null) playIntro() else focusFirst()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        loader.shutdown()
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -102,7 +115,8 @@ class HomeActivity : Activity() {
             addDataScheme("package")
         }
         registerReceiver(packageReceiver, filter)
-        reload()
+        // Recarrega ao voltar de outro app (algo pode ter mudado); no primeiro start o onCreate já carregou.
+        if (skipNextStartReload) skipNextStartReload = false else reload()
     }
 
     override fun onStop() {
@@ -148,10 +162,10 @@ class HomeActivity : Activity() {
 
     private fun setupShortcuts() {
         findViewById<View>(R.id.shortcutSettings).setOnClickListener {
-            startSafely(Intent(Settings.ACTION_SETTINGS))
+            startSystemScreen(Intent(Settings.ACTION_SETTINGS))
         }
         findViewById<View>(R.id.shortcutWifi).setOnClickListener {
-            startSafely(Intent(Settings.ACTION_WIFI_SETTINGS))
+            startSystemScreen(Intent(Settings.ACTION_WIFI_SETTINGS))
         }
         findViewById<View>(R.id.shortcutDownloader).setOnClickListener {
             repo.launchIntent("com.esaba.downloader")?.let(::startSafely)
@@ -164,7 +178,7 @@ class HomeActivity : Activity() {
 
     private fun setupMenu() {
         findViewById<View>(R.id.menuFavorite).setOnClickListener {
-            menuTarget?.let { favorites.toggle(it.pkg); store.save(favorites); reload() }
+            menuTarget?.let { favorites.toggle(it.pkg); store.save(favorites); refreshRows() }
             hideMenu()
         }
         findViewById<View>(R.id.menuMove).setOnClickListener {
@@ -174,7 +188,7 @@ class HomeActivity : Activity() {
         }
         findViewById<View>(R.id.menuInfo).setOnClickListener {
             menuTarget?.let {
-                startSafely(
+                startSystemScreen(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${it.pkg}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
@@ -185,6 +199,11 @@ class HomeActivity : Activity() {
 
     private fun reload() {
         installed = repo.load()
+        refreshRows()
+    }
+
+    /** Remonta as fileiras com a lista de apps já carregada (sem consultar o sistema). */
+    private fun refreshRows() {
         val favs = favorites.resolve(installed)
         val favSet = favs.map { it.pkg }.toSet()
         favAdapter.submit(favs)
@@ -198,19 +217,31 @@ class HomeActivity : Activity() {
             findViewById(R.id.allSection),
             findViewById(R.id.shortcuts),
         )
-        IntroSequence.play(findViewById(R.id.introLine), findViewById(R.id.topBar), rows) {
-            introPlayed = true
-        }
+        IntroSequence.play(findViewById(R.id.introLine), findViewById(R.id.topBar), rows) {}
         focusFirst()
     }
 
     private fun focusFirst() {
-        val target = if (favAdapter.itemCount > 0) favRow else allRow
-        target.post {
-            target.findViewHolderForAdapterPosition(0)?.itemView
+        if (favAdapter.itemCount > 0) focusCard(favRow, 0)
+        else if (allAdapter.itemCount > 0) focusCard(allRow, 0)
+        else findViewById<View>(R.id.shortcutSettings).requestFocus()
+    }
+
+    /** Rola até [position] e foca o cartão depois do layout (antes dele o holder ainda não existe). */
+    private fun focusCard(row: RecyclerView, position: Int) {
+        row.scrollToPosition(position)
+        val tryFocus = {
+            row.findViewHolderForAdapterPosition(position)?.itemView
                 ?.findViewById<View>(R.id.card)?.requestFocus()
-                ?: findViewById<View>(R.id.shortcutSettings).requestFocus()
         }
+        if (row.isLaidOut && !row.isLayoutRequested && tryFocus() == true) return
+        row.viewTreeObserver.addOnGlobalLayoutListener(object :
+            android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                row.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                if (tryFocus() != true) findViewById<View>(R.id.shortcutSettings).requestFocus()
+            }
+        })
     }
 
     private fun onAppFocused(app: AppEntry, color: Int) {
@@ -218,12 +249,19 @@ class HomeActivity : Activity() {
     }
 
     private fun open(app: AppEntry) {
+        if (menuScrim.visibility == View.VISIBLE) return
         if (movingPkg != null) { endMove(); return }
         repo.launchIntent(app.pkg)?.let(::startSafely)
     }
 
     private fun startSafely(intent: Intent) {
         runCatching { startActivity(intent) }
+    }
+
+    /** Telas do sistema moram no launcher da Amazon: avisa o guarda do Home para não cobri-las. */
+    private fun startSystemScreen(intent: Intent) {
+        GuardPolicy.shared.noteSystemScreenOpened(android.os.SystemClock.uptimeMillis())
+        startSafely(intent)
     }
 
     // ---- Menu de segurar OK ----
@@ -237,6 +275,8 @@ class HomeActivity : Activity() {
             if (isFav) R.string.menu_unfavorite else R.string.menu_favorite,
         )
         findViewById<View>(R.id.menuMove).visibility = if (isFav) View.VISIBLE else View.GONE
+        // Prende o foco no menu: as fileiras atrás do véu não recebem foco.
+        content.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
         menuScrim.visibility = View.VISIBLE
         if (Motion.enabled()) {
             menuScrim.alpha = 0f
@@ -254,6 +294,7 @@ class HomeActivity : Activity() {
     private fun hideMenu() {
         if (menuScrim.visibility != View.VISIBLE) return
         val target = menuTarget
+        content.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
         val done = {
             menuScrim.visibility = View.GONE
             refocus(target?.pkg)
@@ -268,14 +309,7 @@ class HomeActivity : Activity() {
         if (pkg == null) { focusFirst(); return }
         for ((row, adapter) in listOf(favRow to favAdapter, allRow to allAdapter)) {
             val i = adapter.items.indexOfFirst { it.pkg == pkg }
-            if (i >= 0) {
-                row.scrollToPosition(i)
-                row.post {
-                    row.findViewHolderForAdapterPosition(i)?.itemView
-                        ?.findViewById<View>(R.id.card)?.requestFocus()
-                }
-                return
-            }
+            if (i >= 0) { focusCard(row, i); return }
         }
         focusFirst()
     }
@@ -303,7 +337,7 @@ class HomeActivity : Activity() {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     favorites.move(pkg, if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
-                    reload()
+                    refreshRows()
                     refocus(pkg)
                     return true
                 }

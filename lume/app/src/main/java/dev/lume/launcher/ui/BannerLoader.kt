@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 class CardArt(val bitmap: Bitmap?, val isBanner: Boolean, val color: Int)
 
 /**
- * Carrega a arte fora da thread principal. Bitmaps limitados a 320×180 e cache LRU de 16 MB,
+ * Carrega a arte fora da thread principal. Bitmaps limitados a 448×252 e cache LRU de 16 MB,
  * para caber na memória curta do Fire TV.
  */
 class BannerLoader(context: Context, private val fallbackColor: Int) {
@@ -27,23 +27,47 @@ class BannerLoader(context: Context, private val fallbackColor: Int) {
         override fun sizeOf(key: String, value: CardArt) = value.bitmap?.byteCount ?: 1
     }
 
+    // Só tocados na thread principal.
+    private val inflight = HashMap<String, MutableList<(CardArt) -> Unit>>()
+    private val generation = HashMap<String, Int>()
+    private var closed = false
+
     fun cached(pkg: String): CardArt? = cache.get(pkg)
 
+    /** Entrega a arte em [onReady] (thread principal). Um só trabalho por pacote; falha não fica no cache. */
     fun load(pkg: String, onReady: (CardArt) -> Unit) {
+        if (closed) return
         cache.get(pkg)?.let { onReady(it); return }
+        inflight[pkg]?.let { it.add(onReady); return }
+        inflight[pkg] = mutableListOf(onReady)
+        val gen = generation[pkg] ?: 0
         io.execute {
-            val art = runCatching { build(pkg) }.getOrElse { CardArt(null, false, fallbackColor) }
-            cache.put(pkg, art)
-            main.post { onReady(art) }
+            val art = runCatching { build(pkg) }.getOrNull()
+            main.post {
+                if (closed || (generation[pkg] ?: 0) != gen) return@post
+                val waiting = inflight.remove(pkg) ?: return@post
+                if (art != null) cache.put(pkg, art)
+                val shown = art ?: CardArt(null, false, fallbackColor)
+                waiting.forEach { it(shown) }
+            }
         }
     }
 
+    /** App instalado, removido ou atualizado: descarta a arte e qualquer trabalho em andamento. */
     fun forget(pkg: String) {
         cache.remove(pkg)
+        inflight.remove(pkg)
+        generation[pkg] = (generation[pkg] ?: 0) + 1
     }
 
     fun clear() {
         cache.evictAll()
+    }
+
+    fun shutdown() {
+        closed = true
+        inflight.clear()
+        io.shutdownNow()
     }
 
     private fun build(pkg: String): CardArt {

@@ -19,6 +19,7 @@ class HomeGuardService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val openLume = Runnable {
+        if (!GuardPolicy.shared.shouldOpenLume(android.os.SystemClock.uptimeMillis())) return@Runnable
         startActivity(
             Intent(this, HomeActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -34,6 +35,11 @@ class HomeGuardService : AccessibilityService() {
     }
 
     override fun onInterrupt() = handler.removeCallbacks(openLume)
+
+    override fun onDestroy() {
+        handler.removeCallbacks(openLume)
+        super.onDestroy()
+    }
 
     companion object {
         private const val AMAZON_LAUNCHER = "com.amazon.tv.launcher"
