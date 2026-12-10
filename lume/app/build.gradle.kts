@@ -17,7 +17,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 + recursos enxutos: abre mais rápido e ocupa menos memória na TV.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Mesma chave do debug para instalar por cima sem desinstalar (app pessoal, não vai para loja).
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

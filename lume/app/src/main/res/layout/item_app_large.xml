@@ -41,6 +41,14 @@
             android:layout_gravity="bottom"
             android:layout_marginBottom="10dp" />
 
+        <View
+            android:id="@+id/gloss"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:background="@drawable/card_gloss" />
+
+
         <dev.lume.launcher.ui.GlareView
             android:id="@+id/glare"
             android:layout_width="match_parent"

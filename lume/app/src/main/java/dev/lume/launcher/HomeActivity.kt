@@ -43,6 +43,8 @@ class HomeActivity : Activity() {
     private lateinit var menuPanel: View
     private lateinit var moveHint: View
     private lateinit var content: android.view.ViewGroup
+    private lateinit var greeting: TextView
+    private lateinit var heroTitle: android.widget.TextSwitcher
 
     private var installed: List<AppEntry> = emptyList()
     private var menuTarget: AppEntry? = null
@@ -88,6 +90,16 @@ class HomeActivity : Activity() {
         moveHint = findViewById(R.id.moveHint)
         content = findViewById(R.id.content)
 
+        greeting = findViewById(R.id.greeting)
+        heroTitle = findViewById(R.id.heroTitle)
+        setupHeroTitle()
+        aurora?.onFailure = {
+            // Driver recusou o shader: fica o fundo simples, sem travar o launcher.
+            aurora?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+            aurora = null
+            ambient.visibility = View.VISIBLE
+        }
+
         favAdapter = AppRowAdapter(true, loader, amber, ::open, ::showMenu, ::onAppFocused)
         allAdapter = AppRowAdapter(false, loader, amber, ::open, ::showMenu, ::onAppFocused)
         setupRow(favRow, favAdapter)
@@ -127,6 +139,40 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         aurora?.start()
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        greeting.setText(
+            when (hour) {
+                in 5..11 -> R.string.greeting_morning
+                in 12..17 -> R.string.greeting_afternoon
+                else -> R.string.greeting_evening
+            },
+        )
+    }
+
+    /** Nome do item em foco: entra subindo 8 dp com fade (250 ms) e o anterior sai em 150 ms. */
+    private fun setupHeroTitle() {
+        heroTitle.setFactory {
+            TextView(this, null, 0, R.style.Lume_HeroTitle)
+        }
+        if (!Motion.enabled()) return
+        val lift = resources.displayMetrics.density * 8f
+        heroTitle.inAnimation = android.view.animation.AnimationSet(true).apply {
+            addAnimation(android.view.animation.AlphaAnimation(0f, 1f))
+            addAnimation(android.view.animation.TranslateAnimation(0f, 0f, lift, 0f))
+            duration = Motion.FOCUS_IN
+            interpolator = Motion.SMOOTH_OUT
+        }
+        heroTitle.outAnimation = android.view.animation.AlphaAnimation(1f, 0f).apply {
+            duration = Motion.FOCUS_OUT
+        }
+    }
+
+    private var heroText: CharSequence? = null
+
+    private fun setHero(text: CharSequence) {
+        if (text == heroText) return
+        heroText = text
+        heroTitle.setText(text)
     }
 
     override fun onPause() {
@@ -146,8 +192,11 @@ class HomeActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        // Botão Home com o Lume já aberto: fecha menus e volta ao começo dos favoritos.
-        hideMenu(); endMove()
+        // Botão Home com o Lume já aberto: fecha menus na hora e volta ao começo dos favoritos.
+        menuScrim.animate().cancel()
+        menuScrim.visibility = View.GONE
+        content.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+        endMove()
         favRow.scrollToPosition(0)
         focusFirst()
     }
@@ -171,8 +220,24 @@ class HomeActivity : Activity() {
             repo.launchIntent("com.esaba.downloader")?.let(::startSafely)
         }
         val amber = ContextCompat.getColor(this, R.color.lume_amber)
+        val dock = findViewById<android.view.ViewGroup>(R.id.shortcuts)
+        // O botão em foco cresce de círculo para pílula com o nome (250 ms entrando, 150 ms saindo).
+        val grow = android.transition.ChangeBounds().apply { interpolator = Motion.SMOOTH_OUT }
         listOf(R.id.shortcutSettings, R.id.shortcutWifi, R.id.shortcutDownloader).forEach { id ->
-            findViewById<View>(id).setOnFocusChangeListener { _, has -> if (has) setAmbient(amber) }
+            val button = findViewById<android.view.ViewGroup>(id)
+            val label = button.getChildAt(1)
+            button.setOnFocusChangeListener { _, has ->
+                if (Motion.enabled()) {
+                    grow.duration = if (has) Motion.FOCUS_IN else Motion.FOCUS_OUT
+                    android.transition.TransitionManager.beginDelayedTransition(dock, grow)
+                }
+                label.visibility = if (has) View.VISIBLE else View.GONE
+                if (has) {
+                    setAmbient(amber)
+                    setHero(button.contentDescription)
+                    aurora?.setArt("dock", null)
+                }
+            }
         }
     }
 
@@ -213,6 +278,7 @@ class HomeActivity : Activity() {
 
     private fun playIntro() {
         val rows = listOf<View>(
+            heroTitle,
             findViewById(R.id.favSection),
             findViewById(R.id.allSection),
             findViewById(R.id.shortcuts),
@@ -244,14 +310,20 @@ class HomeActivity : Activity() {
         })
     }
 
-    private fun onAppFocused(app: AppEntry, color: Int) {
+    private fun onAppFocused(app: AppEntry, color: Int, art: android.graphics.Bitmap?) {
         setAmbient(color)
+        setHero(app.label)
+        aurora?.setArt(app.pkg, art)
     }
 
-    private fun open(app: AppEntry) {
+    /** Abre o app crescendo a partir do cartão (zoom nativo do sistema, sem custo extra). */
+    private fun open(app: AppEntry, card: View) {
         if (menuScrim.visibility == View.VISIBLE) return
         if (movingPkg != null) { endMove(); return }
-        repo.launchIntent(app.pkg)?.let(::startSafely)
+        val intent = repo.launchIntent(app.pkg) ?: return
+        val options = android.app.ActivityOptions
+            .makeScaleUpAnimation(card, 0, 0, card.width, card.height).toBundle()
+        runCatching { startActivity(intent, options) }
     }
 
     private fun startSafely(intent: Intent) {

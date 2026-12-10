@@ -20,14 +20,17 @@ import kotlin.math.pow
  * Fundo "Aurora", portado do React Bits (Backgrounds/Aurora, MIT + Commons Clause, uso pessoal).
  * Shader original de David Haz, adaptado para GLES 3 nativo: fundo opaco, sem ponteiro,
  * 3 paradas de cor derivadas do app em foco e troca de cor em 400 ms.
- * Renderiza em 320×180 com 1 camada e a 30 fps para caber no Fire TV.
+ * Renderiza em 320×180 com 1 camada e a 24 fps para caber no Fire TV.
  */
 class AuroraView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : GLSurfaceView(context, attrs), Choreographer.FrameCallback {
 
-    private val renderer = AuroraRenderer()
+    /** Chamado na thread principal se o driver recusar o shader; a Activity troca pelo fundo simples. */
+    var onFailure: (() -> Unit)? = null
+
+    private val renderer = AuroraRenderer { post { onFailure?.invoke() } }
     private var running = false
     private var lastFrame = 0L
 
@@ -38,13 +41,32 @@ class AuroraView @JvmOverloads constructor(
         holder.setFixedSize(320, 180)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
-        preserveEGLContextOnPause = true
+        // Solta o contexto GL quando outro app está na tela: a GPU fica livre para o vídeo.
+        preserveEGLContextOnPause = false
     }
 
     /** Muda a cor da aurora para a cor do app (cruza em 400 ms). */
     fun setColor(color: Int) {
         val target = stopsFor(color)
         queueEvent { renderer.retarget(target, if (Motion.enabled()) Motion.COLOR else 0L) }
+        requestRender()
+    }
+
+    private var artKey: String? = null
+
+    /**
+     * Arte do app em foco, desfocada, no alto à direita ("top shelf"). Vai para o shader como
+     * textura de 10×6: o filtro bilinear da GPU faz o desfoque e o crossfade é um uniform.
+     * Desenhar isso com views (camada de 1240×660 px) levou a 70% de quadros atrasados.
+     */
+    fun setArt(key: String, art: android.graphics.Bitmap?) {
+        if (key == artKey) return
+        artKey = key
+        val small = art?.let {
+            android.graphics.Bitmap.createScaledBitmap(it, 10, 6, true)
+                .copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        }
+        queueEvent { renderer.setArt(small, if (Motion.enabled()) Motion.COLOR else 0L) }
         requestRender()
     }
 
@@ -63,8 +85,8 @@ class AuroraView @JvmOverloads constructor(
 
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
-        // 30 fps: metade dos quadros, a aurora é lenta e isso poupa a GPU do Stick.
-        if (frameTimeNanos - lastFrame >= 32_000_000L) {
+        // 24 fps: a aurora é lenta e isso poupa a GPU do Stick para o foco dos cartões.
+        if (frameTimeNanos - lastFrame >= 40_000_000L) {
             lastFrame = frameTimeNanos
             renderer.animate = Motion.enabled()
             requestRender()
@@ -72,12 +94,14 @@ class AuroraView @JvmOverloads constructor(
         Choreographer.getInstance().postFrameCallback(this)
     }
 
-    private class AuroraRenderer : Renderer {
+    private class AuroraRenderer(private val fail: () -> Unit) : Renderer {
         private var program = 0
         private var vbo = 0
         private var width = 1
         private var height = 1
-        private val start = SystemClock.uptimeMillis()
+        private var failed = false
+        // Começa a contar no primeiro quadro, para a entrada de 2,4 s aparecer inteira.
+        private var start = 0L
         @Volatile var animate = true
         private var frozenTime = 0f
 
@@ -92,6 +116,39 @@ class AuroraView @JvmOverloads constructor(
         private var uStopCount = 0
         private var uReveal = 0
         private var uBase = 0
+        private var uArtMix = 0
+        private var uHas0 = 0
+        private var uHas1 = 0
+
+        // Duas texturas de arte: [front] é a visível; a nova entra em 1 - front e cruza.
+        private val artTex = IntArray(2)
+        private val artBmp = arrayOfNulls<android.graphics.Bitmap>(2)
+        private var front = 0
+        private var artStart = 0L
+        private var artDuration = 0L
+
+        fun setArt(bmp: android.graphics.Bitmap?, durationMs: Long) {
+            val back = 1 - front
+            artBmp[back] = bmp
+            if (artTex[0] != 0) upload(back)
+            // Começa a cruzar da arte atual para a nova.
+            front = back
+            artStart = SystemClock.uptimeMillis()
+            artDuration = durationMs
+        }
+
+        private fun upload(slot: Int) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, artTex[slot])
+            val bmp = artBmp[slot] ?: return
+            android.opengl.GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
+        }
+
+        /** 0 = só a arte antiga, 1 = só a nova (a de [front]). */
+        private fun artMix(): Float {
+            if (artDuration <= 0L) return 1f
+            val t = ((SystemClock.uptimeMillis() - artStart).toFloat() / artDuration).coerceIn(0f, 1f)
+            return Motion.SMOOTH_OUT.getInterpolation(t)
+        }
 
         fun retarget(target: FloatArray, durationMs: Long) {
             from = current()
@@ -108,7 +165,11 @@ class AuroraView @JvmOverloads constructor(
         }
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-            program = link(VERTEX, FRAGMENT)
+            program = runCatching { link(VERTEX, FRAGMENT) }.getOrElse {
+                failed = true
+                fail()
+                return
+            }
             GLES30.glUseProgram(program)
             val quad = floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)
             val buf = ByteBuffer.allocateDirect(quad.size * 4).order(ByteOrder.nativeOrder())
@@ -133,6 +194,22 @@ class AuroraView @JvmOverloads constructor(
             set1("uScale", 1f); set1("uGlow", 0.6f); set1("uBrightness", 0.6f)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uLayers"), 1)
             GLES30.glUniform3f(uBase, 10f / 255f, 10f / 255f, 13f / 255f)
+
+            uArtMix = GLES30.glGetUniformLocation(program, "uArtMix")
+            uHas0 = GLES30.glGetUniformLocation(program, "uHas0")
+            uHas1 = GLES30.glGetUniformLocation(program, "uHas1")
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uArt0"), 0)
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uArt1"), 1)
+            // Contexto novo (o GL é solto fora da tela): recria texturas e reenvia a arte guardada.
+            GLES30.glGenTextures(2, artTex, 0)
+            for (slot in 0..1) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, artTex[slot])
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                upload(slot)
+            }
         }
 
         private fun set1(name: String, v: Float) =
@@ -144,6 +221,8 @@ class AuroraView @JvmOverloads constructor(
         }
 
         override fun onDrawFrame(gl: GL10?) {
+            if (failed) return
+            if (start == 0L) start = SystemClock.uptimeMillis()
             val seconds = (SystemClock.uptimeMillis() - start) / 1000f
             if (animate) frozenTime = seconds
             GLES30.glUseProgram(program)
@@ -154,6 +233,15 @@ class AuroraView @JvmOverloads constructor(
             GLES30.glUniform1f(uReveal, reveal * reveal * (3f - 2f * reveal))
             GLES30.glUniform3fv(uStops, 3, current(), 0)
             GLES30.glUniform1i(uStopCount, 3)
+            // Unidade 0 = arte antiga, unidade 1 = arte nova (front).
+            val old = 1 - front
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, artTex[old])
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, artTex[front])
+            GLES30.glUniform1f(uHas0, if (artBmp[old] != null) 1f else 0f)
+            GLES30.glUniform1f(uHas1, if (artBmp[front] != null) 1f else 0f)
+            GLES30.glUniform1f(uArtMix, artMix())
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }
 
@@ -171,6 +259,9 @@ class AuroraView @JvmOverloads constructor(
             GLES30.glAttachShader(p, compile(GLES30.GL_VERTEX_SHADER, vs))
             GLES30.glAttachShader(p, compile(GLES30.GL_FRAGMENT_SHADER, fs))
             GLES30.glLinkProgram(p)
+            val linked = IntArray(1)
+            GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, linked, 0)
+            check(linked[0] != 0) { GLES30.glGetProgramInfoLog(p) }
             return p
         }
     }
@@ -225,6 +316,11 @@ uniform float uBrightness;
 uniform int uLayers;
 uniform float uReveal;
 uniform vec3 uBase;
+uniform sampler2D uArt0;
+uniform sampler2D uArt1;
+uniform float uHas0;
+uniform float uHas1;
+uniform float uArtMix;
 out vec4 outColor;
 vec3 permute(vec3 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
 float snoise(vec2 v) {
@@ -315,7 +411,13 @@ void main() {
   cover *= fade * min(strength, 1.0);
   glow = 1.0 - pow(1.0 - glow, vec3(max(strength, 1.0)));
   float dither = (hash(frag) - 0.5) / 255.0;
-  outColor = vec4(uBase * (1.0 - cover) + glow + dither, 1.0);
+  // Arte do app em foco no alto à direita, fundida ao preto à esquerda (texto) e embaixo (fileiras).
+  vec2 auv = vec2((u - 0.36) / 0.64, y / 0.64);
+  float w = smoothstep(0.0, 0.5, auv.x) * (1.0 - smoothstep(0.45, 1.0, auv.y));
+  vec2 c = clamp(auv, 0.0, 1.0);
+  vec4 art = mix(vec4(texture(uArt0, c).rgb, uHas0), vec4(texture(uArt1, c).rgb, uHas1), uArtMix);
+  vec3 base = mix(uBase, art.rgb * 0.75, w * art.a * 0.8);
+  outColor = vec4(base * (1.0 - cover) + glow + dither, 1.0);
 }"""
     }
 }

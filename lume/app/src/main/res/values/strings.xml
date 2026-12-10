@@ -11,5 +11,9 @@
     <string name="menu_info">Informações do app</string>
     <string name="move_hint">◀ ▶ para mover · OK para confirmar</string>
     <string name="home_guard_description">Abre o Lume quando você aperta o botão Home do controle. Não lê o conteúdo das telas.</string>
+    <string name="hero_hint">OK para abrir  ·  ☰ para opções</string>
+    <string name="greeting_morning">Bom dia</string>
+    <string name="greeting_afternoon">Boa tarde</string>
+    <string name="greeting_evening">Boa noite</string>
     <string name="favorites_empty">Segure OK em um app para favoritar</string>
 </resources>

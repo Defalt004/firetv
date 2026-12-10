@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 class CardArt(val bitmap: Bitmap?, val isBanner: Boolean, val color: Int)
 
 /**
- * Carrega a arte fora da thread principal. Bitmaps limitados a 448×252 e cache LRU de 16 MB,
+ * Carrega a arte fora da thread principal. Bitmaps limitados a 448×252 e cache LRU de 12 MB,
  * para caber na memória curta do Fire TV.
  */
 class BannerLoader(context: Context, private val fallbackColor: Int) {
@@ -23,7 +23,7 @@ class BannerLoader(context: Context, private val fallbackColor: Int) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    private val cache = object : LruCache<String, CardArt>(16 * 1024 * 1024) {
+    private val cache = object : LruCache<String, CardArt>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: CardArt) = value.bitmap?.byteCount ?: 1
     }
 
@@ -73,10 +73,11 @@ class BannerLoader(context: Context, private val fallbackColor: Int) {
     private fun build(pkg: String): CardArt {
         val banner = bannerOf(pkg)
         if (banner != null) {
-            val bmp = render(banner, BANNER_W, BANNER_H)
+            // Banner é opaco: RGB_565 usa metade da memória de ARGB_8888.
+            val bmp = render(banner, BANNER_W, BANNER_H, Bitmap.Config.RGB_565)
             return CardArt(bmp, true, colorOf(bmp))
         }
-        val bmp = render(pm.getApplicationIcon(pkg), ICON, ICON)
+        val bmp = render(pm.getApplicationIcon(pkg), ICON, ICON, Bitmap.Config.ARGB_8888)
         return CardArt(bmp, false, colorOf(bmp))
     }
 
@@ -88,10 +89,13 @@ class BannerLoader(context: Context, private val fallbackColor: Int) {
         return runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
     }
 
-    private fun render(d: Drawable, w: Int, h: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    private fun render(d: Drawable, w: Int, h: Int, config: Bitmap.Config): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, config)
+        val canvas = Canvas(bmp)
+        // Sem canal alfa: cantos transparentes do banner viram o vidro escuro do cartão.
+        if (config == Bitmap.Config.RGB_565) canvas.drawColor(0xFF1A1A1F.toInt())
         d.setBounds(0, 0, w, h)
-        d.draw(Canvas(bmp))
+        d.draw(canvas)
         return bmp
     }
 
