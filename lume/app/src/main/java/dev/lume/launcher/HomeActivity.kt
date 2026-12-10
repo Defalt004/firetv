@@ -21,6 +21,7 @@ import dev.lume.launcher.model.Favorites
 import dev.lume.launcher.model.sortAll
 import dev.lume.launcher.ui.AmbientBackground
 import dev.lume.launcher.ui.AppRowAdapter
+import dev.lume.launcher.ui.AuroraView
 import dev.lume.launcher.ui.BannerLoader
 import dev.lume.launcher.ui.IntroSequence
 import dev.lume.launcher.ui.Motion
@@ -32,6 +33,7 @@ class HomeActivity : Activity() {
     private lateinit var favorites: Favorites
     private lateinit var loader: BannerLoader
     private lateinit var ambient: AmbientBackground
+    private var aurora: AuroraView? = null
     private lateinit var favRow: RecyclerView
     private lateinit var allRow: RecyclerView
     private lateinit var favAdapter: AppRowAdapter
@@ -63,6 +65,16 @@ class HomeActivity : Activity() {
         favorites = store.load()
         loader = BannerLoader(this, amber)
         ambient = findViewById(R.id.ambient)
+        val auroraView = findViewById<AuroraView>(R.id.aurora)
+        val gl = (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager)
+            .deviceConfigurationInfo.reqGlEsVersion
+        if (gl >= 0x30000) {
+            aurora = auroraView
+        } else {
+            // Sem GLES 3: luz ambiente simples desenhada pela CPU.
+            (auroraView.parent as android.view.ViewGroup).removeView(auroraView)
+            ambient.visibility = View.VISIBLE
+        }
         favRow = findViewById(R.id.favRow)
         allRow = findViewById(R.id.allRow)
         favEmpty = findViewById(R.id.favEmpty)
@@ -98,6 +110,26 @@ class HomeActivity : Activity() {
         unregisterReceiver(packageReceiver)
     }
 
+    override fun onResume() {
+        super.onResume()
+        aurora?.start()
+    }
+
+    override fun onPause() {
+        aurora?.stop()
+        super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Ao sair para outro app, larga as artes do cache; voltam do disco ao reabrir.
+        if (level >= TRIM_MEMORY_UI_HIDDEN) loader.clear()
+    }
+
+    private fun setAmbient(color: Int) {
+        aurora?.setColor(color) ?: ambient.setColor(color)
+    }
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         // Botão Home com o Lume já aberto: fecha menus e volta ao começo dos favoritos.
@@ -126,7 +158,7 @@ class HomeActivity : Activity() {
         }
         val amber = ContextCompat.getColor(this, R.color.lume_amber)
         listOf(R.id.shortcutSettings, R.id.shortcutWifi, R.id.shortcutDownloader).forEach { id ->
-            findViewById<View>(id).setOnFocusChangeListener { _, has -> if (has) ambient.setColor(amber) }
+            findViewById<View>(id).setOnFocusChangeListener { _, has -> if (has) setAmbient(amber) }
         }
     }
 
@@ -182,7 +214,7 @@ class HomeActivity : Activity() {
     }
 
     private fun onAppFocused(app: AppEntry, color: Int) {
-        ambient.setColor(color)
+        setAmbient(color)
     }
 
     private fun open(app: AppEntry) {

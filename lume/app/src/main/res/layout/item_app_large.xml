@@ -41,6 +41,11 @@
             android:layout_gravity="bottom"
             android:layout_marginBottom="10dp" />
 
+        <dev.lume.launcher.ui.GlareView
+            android:id="@+id/glare"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
         <View
             android:id="@+id/glow"
             android:layout_width="match_parent"

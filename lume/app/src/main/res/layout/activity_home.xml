@@ -5,10 +5,16 @@
     android:layout_height="match_parent"
     android:clipChildren="false">
 
+    <dev.lume.launcher.ui.AuroraView
+        android:id="@+id/aurora"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
     <dev.lume.launcher.ui.AmbientBackground
         android:id="@+id/ambient"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/content"
@@ -28,7 +34,7 @@
             android:paddingStart="56dp"
             android:paddingEnd="56dp">
 
-            <TextClock
+            <dev.lume.launcher.ui.ShinyClock
                 android:id="@+id/clock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

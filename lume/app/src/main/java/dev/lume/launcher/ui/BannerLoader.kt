@@ -42,6 +42,10 @@ class BannerLoader(context: Context, private val fallbackColor: Int) {
         cache.remove(pkg)
     }
 
+    fun clear() {
+        cache.evictAll()
+    }
+
     private fun build(pkg: String): CardArt {
         val banner = bannerOf(pkg)
         if (banner != null) {
@@ -73,8 +77,9 @@ class BannerLoader(context: Context, private val fallbackColor: Int) {
     }
 
     companion object {
-        const val BANNER_W = 320
-        const val BANNER_H = 180
+        // Tamanho real do cartão grande na TV (224×126 dp × densidade 2), para não borrar.
+        const val BANNER_W = 448
+        const val BANNER_H = 252
         const val ICON = 128
     }
 }

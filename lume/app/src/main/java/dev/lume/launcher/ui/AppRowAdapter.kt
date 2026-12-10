@@ -48,6 +48,7 @@ class AppRowAdapter(
         private val icon: ImageView = view.findViewById(R.id.icon)
         private val label: TextView = view.findViewById(R.id.label)
         private val glow: View = view.findViewById(R.id.glow)
+        private val glare: GlareView = view.findViewById(R.id.glare)
         private var color = fallbackColor
         private var entry: AppEntry? = null
 
@@ -63,6 +64,7 @@ class AppRowAdapter(
             }
             card.setOnFocusChangeListener { _, has ->
                 FocusAnimator.onFocus(card, glow, has, color)
+                if (has) glare.sweep() else glare.cancel()
                 if (has) entry?.let { onFocused(it, color) }
             }
         }
@@ -93,7 +95,6 @@ class AppRowAdapter(
                 return
             }
             color = art.color
-            glow.background?.mutate()?.setTint(art.color)
             if (art.isBanner) {
                 banner.setImageBitmap(art.bitmap)
                 icon.setImageDrawable(null)
