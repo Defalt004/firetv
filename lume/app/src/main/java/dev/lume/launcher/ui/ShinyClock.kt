@@ -60,6 +60,18 @@ class ShinyClock @JvmOverloads constructor(
         }
     }
 
+    /** Só anima com o relógio na tela: com outro app aberto, o animador ficava gastando ~7% de CPU. */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        val a = animator ?: return
+        if (isVisible) {
+            if (a.isPaused) a.resume()
+        } else {
+            a.pause()
+            pos = -1f
+        }
+    }
+
     override fun onDetachedFromWindow() {
         animator?.cancel()
         animator = null

@@ -138,6 +138,7 @@ class HomeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        GuardSetup.ensureEnabled(this)
         aurora?.start()
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         greeting.setText(
